@@ -51,6 +51,7 @@ python3 scripts/localai/recover_quarantine.py
 
 恢复脚本先确认没有活动 GPU 请求，在同一锁下读取 `provider` 并分派处理。backend 未确认退出时会保留隔离标记，
 只有确认对应进程退出后才原子删除标记。
+旧版隔离标记若由 `llama.cpp` 创建，或包含 `llama_cpp_backends`，请使用下线前版本的恢复脚本，沿用原运行配置和 `GPU_LOCK_FILE`，核验全部目标退出后再升级。
 新增 GPU provider 也必须提供相同强度的进程回收与恢复流程，不能自行绕过 quarantine。
 
 ## sd.cpp CLI provider

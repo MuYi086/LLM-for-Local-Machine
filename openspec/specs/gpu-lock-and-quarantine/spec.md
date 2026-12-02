@@ -58,6 +58,12 @@ llama.cpp provider 的隔离恢复分支 MUST NOT 存在，因为对应 backend 
 
 - **WHEN** 维护者运行 `scripts/localai/recover_quarantine.py`
 - **THEN** 脚本按 LocalAI 或 sd.cpp 既有流程核验 backend 退出状态，确认后才允许移除隔离标记
+
+#### Scenario: 升级后保留旧版混合隔离标记
+
+- **WHEN** LocalAI 或 sd.cpp 的旧版隔离标记含有 `llama_cpp_backends`
+- **THEN** 当前版本无法核验全部目标，必须保留原标记并退出恢复流程
+
 ### Requirement: CLI provider 按进程身份核验
 
 sdcpp CLI provider 无 HTTP 端口；其隔离与恢复 MUST 按 PID/starttime 与进程组核验，

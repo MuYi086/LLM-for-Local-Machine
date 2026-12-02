@@ -231,7 +231,8 @@ Qwen3-ASR 接受 multipart `audio`，可选 `language` 与 `prompt`。SeedVC 接
   uv run --project main --locked python main/storage_maintenance.py
   ```
 
-  确认清理计划后才传 `--apply`。脚本只匹配 `storage/timbre/` 下的 `qwen_voicedesign_*.wav`。
+  确认清理计划后才传 `--apply`。脚本只匹配 `storage/timbre/`（可由 `TIMBRE_STORAGE_DIR` 覆盖）下的
+  `qwen3-tts-voicedesign-*.wav` 和 `qwen_voicedesign_*.wav`。
 
 ## 全局 GPU 锁
 

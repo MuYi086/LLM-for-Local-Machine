@@ -159,7 +159,7 @@ class VoiceDesignServiceTests(unittest.TestCase):
         self.assertEqual(list(self.timbre_dir.glob(".*.tmp")), [])
 
     def test_long_text_is_split_and_pause_is_inserted_between_wav_segments(self) -> None:
-        fake = FakeLocalAIClient([make_wav(), make_wav()])
+        fake = FakeLocalAIClient([make_wav(), make_wav(frames=1200)])
 
         with patch(
             "main.execute_localai_operation",
@@ -180,7 +180,7 @@ class VoiceDesignServiceTests(unittest.TestCase):
         execute.assert_called_once()
         output = io.BytesIO(response.content)
         with wave.open(output, "rb") as wav_file:
-            self.assertEqual(wav_file.getnframes(), 2400 + 240 + 2400)
+            self.assertEqual(wav_file.getnframes(), 2400 + 240 + 1200)
 
 
 if __name__ == "__main__":

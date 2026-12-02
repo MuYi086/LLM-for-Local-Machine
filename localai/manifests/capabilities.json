@@ -22,7 +22,7 @@
           "method": "GET",
           "path": "/v1/health",
           "source": "main/main.py",
-          "line": 177,
+          "line": 180,
           "parameters": [],
           "request_schemas": []
         },
@@ -30,7 +30,7 @@
           "method": "GET",
           "path": "/v1/control",
           "source": "main/main.py",
-          "line": 178,
+          "line": 181,
           "parameters": [],
           "request_schemas": []
         },
@@ -38,7 +38,7 @@
           "method": "POST",
           "path": "/v1/audio/export",
           "source": "main/main.py",
-          "line": 225,
+          "line": 228,
           "parameters": [
             {
               "name": "audio",
@@ -65,7 +65,7 @@
           "method": "GET",
           "path": "/v1/audio/spatial/render/progress/{job_id}",
           "source": "main/main.py",
-          "line": 269,
+          "line": 272,
           "parameters": [
             {
               "name": "job_id",
@@ -80,7 +80,7 @@
           "method": "POST",
           "path": "/v1/audio/spatial/render",
           "source": "main/main.py",
-          "line": 278,
+          "line": 311,
           "parameters": [
             {
               "name": "manifest",
@@ -124,7 +124,7 @@
             "method": "GET",
             "path": "/v1/health",
             "source": "main/main.py",
-            "line": 177,
+            "line": 180,
             "source_fields": [],
             "field_mappings": [],
             "status": "active_contract"
@@ -133,7 +133,7 @@
             "method": "GET",
             "path": "/v1/control",
             "source": "main/main.py",
-            "line": 178,
+            "line": 181,
             "source_fields": [],
             "field_mappings": [],
             "status": "active_contract"
@@ -142,7 +142,7 @@
             "method": "POST",
             "path": "/v1/audio/export",
             "source": "main/main.py",
-            "line": 225,
+            "line": 228,
             "source_fields": [
               {
                 "name": "audio",
@@ -186,7 +186,7 @@
             "method": "GET",
             "path": "/v1/audio/spatial/render/progress/{job_id}",
             "source": "main/main.py",
-            "line": 269,
+            "line": 272,
             "source_fields": [
               {
                 "name": "job_id",
@@ -208,7 +208,7 @@
             "method": "POST",
             "path": "/v1/audio/spatial/render",
             "source": "main/main.py",
-            "line": 278,
+            "line": 311,
             "source_fields": [
               {
                 "name": "manifest",
@@ -414,7 +414,7 @@
           "method": "GET",
           "path": "/v1/health",
           "source": "model-audio/design_qwen3-tts-1.7b-voicedesign/main.py",
-          "line": 218,
+          "line": 227,
           "parameters": [],
           "request_schemas": []
         },
@@ -422,7 +422,7 @@
           "method": "POST",
           "path": "/v1/qwen/Qwen3-TTS-1.7B-VoiceDesign",
           "source": "model-audio/design_qwen3-tts-1.7b-voicedesign/main.py",
-          "line": 232,
+          "line": 241,
           "parameters": [
             {
               "name": "request",
@@ -444,7 +444,7 @@
             "method": "GET",
             "path": "/v1/health",
             "source": "model-audio/design_qwen3-tts-1.7b-voicedesign/main.py",
-            "line": 218,
+            "line": 227,
             "source_fields": [],
             "field_mappings": [],
             "status": "active_contract"
@@ -453,7 +453,7 @@
             "method": "POST",
             "path": "/v1/qwen/Qwen3-TTS-1.7B-VoiceDesign",
             "source": "model-audio/design_qwen3-tts-1.7b-voicedesign/main.py",
-            "line": 232,
+            "line": 241,
             "source_fields": [
               {
                 "name": "voice_description",

@@ -212,7 +212,7 @@ def _generate_tts(
     )
     if spec.key == "qwen3_tts_base" and normalized_reference_text is None:
         raise HTTPException(status_code=422, detail="Qwen3-TTS Base 必须提供 reference_text。")
-    reference_path = _stage_upload(reference_audio, require_wav=True) if reference_audio else None
+    normalized_language = _require_nonempty_text("language", language, 32) if language else None
     request_text = (
         f"({normalized_instruction}) {normalized_text}"
         if normalized_instruction
@@ -223,17 +223,17 @@ def _generate_tts(
         "input": request_text,
         "response_format": "wav",
     }
-    if reference_path is not None:
-        request["voice"] = str(reference_path.resolve())
-    if language:
-        normalized_language = _require_nonempty_text("language", language, 32)
+    if normalized_language:
         if spec.key == "qwen3_tts_base" and normalized_language.lower() in {"zh", "zh-cn"}:
             normalized_language = "Chinese"
         request["language"] = normalized_language
     if normalized_reference_text:
         option_name = "reference_text" if spec.key == "qwen3_tts_base" else "ref_text"
         request["params"] = {option_name: normalized_reference_text}
+    reference_path = _stage_upload(reference_audio, require_wav=True) if reference_audio else None
     try:
+        if reference_path is not None:
+            request["voice"] = str(reference_path.resolve())
         audio = _run_locked(config, lambda client: client.synthesize_speech(request))
         return _audio_response(spec, audio)
     finally:

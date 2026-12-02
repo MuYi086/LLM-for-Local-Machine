@@ -57,7 +57,7 @@ MUST NOT 匿名运行，MUST NOT 把该 Key 转发到上游。
 
 OpenAI-compatible 请求 MUST 按既有文档合同处理：图片 `n` 最多 4 且使用 `WIDTHxHEIGHT` 尺寸，每张依次
 生成；语音接受 `voice=alloy` 占位值，仅支持默认 `speed=1`，输出 WAV 或 MP3，MP3 MUST 由本机 FFmpeg
-从 VoxCPM2 的 WAV 响应转换，MUST NOT 写临时音频文件；请求体上限 12 MiB、响应体上限 64 MiB、
+从 VoxCPM2 的 WAV 响应转换，MUST NOT 写临时音频文件；请求体默认上限 12 MiB，单次上游和整批图片响应默认上限 64 MiB。
 上游超时（`EASEL_BRIDGE_TIMEOUT`，默认 900 秒）、FFmpeg 二进制（`EASEL_BRIDGE_FFMPEG_BIN`）与转码
 超时（`EASEL_BRIDGE_FFMPEG_TIMEOUT`，默认 120 秒）MUST 为正数配置，等待上游或转码超时 MUST 返回
 504；HTTP 重定向 MUST 关闭。越界参数 MUST 在转发前拒绝，MUST NOT 向上游伪造不支持的能力。

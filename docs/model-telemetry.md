@@ -21,16 +21,16 @@ MODEL_TELEMETRY_INTERVAL_SECONDS=1
 
 每次启动创建独立目录，终端输出 `[性能记录] 已开启，目录：...`，默认位于
 `storage/.cache/runtime/telemetry/run-.../`。可用 `MODEL_TELEMETRY_ROOT` 更换根目录；不会清理历史记录。
-启动预检失败可能不产生采样。单独启动 API 时使用 `MODEL_TELEMETRY_DIR` 或默认 `telemetry/standalone/`。
+启动预检失败可能不产生采样。
 
 | 文件 | 内容 |
 | --- | --- |
-| `manifest.jsonl` | 启动时间、采样频率、WSL/Linux 范围、可执行文件路径；启动器配置不是后端运行值的独立证明 |
-| `starts-服务-PID.jsonl` | 请求起点、请求 ID 和本层 trace ID，发现没有结束记录的调用 |
-| `requests-服务-PID.jsonl` | 单调时钟耗时、状态、用量、finish reason、首个正文/工具/reasoning 事件及适配器阶段 |
+| `manifest.jsonl` | 启动时间、采样频率、WSL/Linux 范围、CPU、内存和启动日志路径 |
 | `resources.jsonl` | Linux/WSL 内存、swap、进程 RSS/间歇 PSS/CPU 累计秒数、整卡和可用的进程显存、利用率、温度、功耗 |
 | `tests/` | 每轮测试独立的开始/结束标记 |
 | `report-*.json`、`report-*.md` | 离线生成的详细记录和可阅读汇总，文件名唯一，不覆盖历史报告 |
+
+当前启动链路采集系统与进程资源。离线报告仍可读取旧批次的 `starts-*.jsonl`、`requests-*.jsonl` 和 `backend.jsonl`，因此请求、token 用量及后端 timing 只在有历史记录时出现。
 
 记录器只保存固定指标，不保存提示词、回答、工具参数、鉴权头或进程命令行。每个 JSONL 文件只有一个进程写入，
 进程内用锁串行追加。采集缺失、响应事件过大或磁盘写入失败不应影响推理；磁盘失败会告警。不要将运行数据提交到 Git。
@@ -57,7 +57,7 @@ python3 scripts/model_telemetry.py end <测试ID>
 python3 scripts/model_telemetry.py report --test-id <测试ID>
 ```
 
-默认选择最近启动批次。如果测试期间重启过服务、使用自定义根目录，或有 standalone 目录，请在子命令前明确指定当轮目录，
+默认选择最近启动批次。如果测试期间重启过服务、使用自定义根目录或汇总历史批次，请在子命令前明确指定当轮目录，
 防止混入别的批次：
 
 ```bash
@@ -114,6 +114,8 @@ python3 scripts/model_telemetry.py --directory '<本轮性能目录>' \
 不能从旧记录补数。
 
 ## 指标口径与缺失
+
+以下请求指标适用于含请求记录的历史批次。
 
 - 各层以 `service` 区分观测位置，共同 `request_id` 用于关联同一调用，各层独立 `trace_id` 区分记录。
   不同层的输入/输出 token 和耗时不能直接相加。

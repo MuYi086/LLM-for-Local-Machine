@@ -458,7 +458,8 @@ def create_app(
         if payload.n == 1:
             return await post_json(settings.moss_url, forwarded)
 
-        data: list[dict[str, Any]] = []
+        parts: list[bytes] = []
+        items_bytes = 0
         created: int | None = None
         for _ in range(payload.n):
             response = await post_json(settings.moss_url, forwarded)
@@ -469,12 +470,23 @@ def create_app(
                 items = result["data"]
                 if not isinstance(items, list) or not items:
                     raise ValueError("上游图片响应缺少 data。")
-                data.extend(items)
                 if created is None:
                     created = result.get("created")
-            except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                # 逐批序列化，按实际响应字节计数，避免重复编码已累计的图片。
+                part = JSONResponse(items).body[1:-1]
+                envelope = JSONResponse({"created": created, "data": []}).body
+                items_bytes += len(part) + bool(parts)
+                if len(envelope) + items_bytes > settings.max_response_bytes:
+                    return _error(502, "上游响应超过网关大小限制。", "upstream_error")
+                if parts:
+                    parts.append(b",")
+                parts.append(part)
+            except (KeyError, TypeError, ValueError):
                 return _error(502, "MOSS 返回了无效的图片响应。", "upstream_error")
-        return JSONResponse({"created": created, "data": data})
+        return Response(
+            b"".join((envelope[:-2], *parts, envelope[-2:])),
+            media_type="application/json",
+        )
 
     @app.post("/v1/audio/speech")
     async def speech(

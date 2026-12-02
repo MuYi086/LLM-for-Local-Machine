@@ -73,7 +73,7 @@
 ### Requirement: 保留策略默认关闭且可预览
 
 保留策略 MUST 默认关闭；显式设置时 MUST 先预览清理计划再执行；实现 MUST NOT 删除用户上传、
-历史运行数据、生成结果或策略未覆盖目录；`storage/` 中的用户运行数据不由代码清理。
+历史运行数据、策略范围外的生成结果或目录。
 
 #### Scenario: 启用保留策略
 
@@ -89,4 +89,4 @@
 
 - **WHEN** 显式设置 `STORAGE_RETENTION_HOURS` 或 `STORAGE_RETENTION_MAX_BYTES`
 - **THEN** 先以 `python main/storage_maintenance.py` 预览计划，确认后才传 `--apply`；脚本只匹配
-  `storage/timbre/` 下的 `qwen_voicedesign_*.wav`，不触及其他运行数据
+  音色目录下的 `qwen3-tts-voicedesign-*.wav` 和 `qwen_voicedesign_*.wav`，不触及其他运行数据

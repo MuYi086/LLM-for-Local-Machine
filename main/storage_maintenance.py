@@ -37,7 +37,7 @@ def main() -> int:
 
     planned = prune_generated_outputs(
         {
-            timbre_dir: ("qwen_voicedesign_",),
+            timbre_dir: ("qwen3-tts-voicedesign-", "qwen_voicedesign_"),
         },
         retention_hours=float(status["retention_hours"]),
         retention_max_bytes=int(status["retention_max_bytes"]),

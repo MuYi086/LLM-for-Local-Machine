@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import sys
+import tempfile
 import unittest
 import wave
 import zipfile
@@ -214,6 +215,23 @@ class AudioCppServiceTests(unittest.TestCase):
         self.assertEqual(response.content[:4], b"RIFF")
         self.assertEqual(fake_client.speech_request["model"], spec.model_id)
         self.assertEqual(fake_client.speech_request["params"]["ref_text"], "参考音频。")
+
+    def test_invalid_language_does_not_leave_reference_audio(self) -> None:
+        spec = MODEL_SPECS["confucius4_tts"]
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict("os.environ", {"AUDIO_CPP_TEMP_DIR": directory}),
+            patch("audio_cpp_runtime.service.execute_localai_operation") as execute,
+            TestClient(create_app(spec.key, _gateway_config(spec.model_id))) as client,
+        ):
+            response = client.post(
+                spec.route,
+                data={"text": "你好", "language": " "},
+                files={"reference_audio": ("reference.wav", _wav_bytes(), "audio/wav")},
+            )
+            self.assertEqual(response.status_code, 422)
+            execute.assert_not_called()
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
     def test_index_and_qwen_base_routes_forward_reference_audio(self) -> None:
         for model_key in ("index_tts25", "qwen3_tts_base"):

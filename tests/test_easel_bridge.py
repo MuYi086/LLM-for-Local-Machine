@@ -151,6 +151,24 @@ class EaselBridgeTests(unittest.TestCase):
         self.assertEqual(len(self.requests), 2)
         self.assertTrue(all(json.loads(request.content)["n"] == 1 for request in self.requests))
 
+    def test_batch_response_limit_stops_before_the_next_image(self) -> None:
+        with TestClient(
+            create_app(
+                api_key=API_KEY,
+                moss_url=MOSS_URL,
+                transport=self.transport,
+                max_response_bytes=70,
+            )
+        ) as client:
+            response = client.post(
+                "/v1/images/generations",
+                headers=self._headers(),
+                json={"model": MOSS_MODEL_ID, "prompt": "cat", "n": 3},
+            )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(len(self.requests), 2)
+
     def test_image_generation_rejects_batch_size_above_four(self) -> None:
         response = self.client.post(
             "/v1/images/generations",

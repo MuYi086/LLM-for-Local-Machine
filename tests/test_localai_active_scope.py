@@ -139,6 +139,7 @@ class LocalAIActiveScopeTests(unittest.TestCase):
 
                 result = recover_quarantine.main()
 
+            self.assertFalse(marker_path.exists())
         self.assertEqual(result, 0)
         self.assertEqual(
             load.call_args.kwargs["service_provider_env"],
@@ -149,7 +150,28 @@ class LocalAIActiveScopeTests(unittest.TestCase):
             "llm-local.qwen3-tts.1p7b-voicedesign",
         )
         self.assertEqual(client_factory.call_args.args[0].model, config.model)
-        self.assertFalse(marker_path.exists())
+
+    def test_recovery_keeps_legacy_mixed_quarantine_markers(self) -> None:
+        for provider in ("localai", "stable-diffusion.cpp"):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as temporary:
+                lock_path = Path(temporary) / "gpu-runtime.lock"
+                marker_path = Path(f"{lock_path}.quarantine")
+                content = json.dumps(
+                    {
+                        "provider": provider,
+                        "llama_cpp_backends": [{"pid": 42, "pgid": 42}],
+                    }
+                )
+                marker_path.write_text(content, encoding="utf-8")
+                with (
+                    patch.dict("os.environ", {"GPU_LOCK_FILE": str(lock_path)}),
+                    patch.object(recover_quarantine, "_recover_localai", return_value=0) as localai,
+                    patch.object(recover_quarantine, "recover_sdcpp") as sdcpp,
+                ):
+                    self.assertEqual(recover_quarantine.main(), 1)
+                    localai.assert_not_called()
+                    sdcpp.assert_not_called()
+                self.assertEqual(marker_path.read_text(encoding="utf-8"), content)
 
     def test_worker_bridge_sources_are_not_part_of_the_repository_runtime(self) -> None:
         bridge_sources = list((ROOT / "localai_worker_bridge/src").rglob("*.py"))

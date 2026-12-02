@@ -135,7 +135,7 @@ async def stage_audio_upload(
             size_bytes=size_bytes,
             suffix=suffix,
         )
-    except Exception:
+    except BaseException:
         temporary_path.unlink(missing_ok=True)
         raise
 

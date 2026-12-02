@@ -128,7 +128,16 @@ def _combine_wav_segments(segments: list[bytes], pause_ms: int) -> tuple[bytes, 
     """校验多个 PCM WAV 的参数一致后，在段间插入静音。"""
     decoded = [_decode_wav(segment) for segment in segments]
     reference_params = decoded[0][0]
-    if any(params != reference_params for params, _ in decoded[1:]):
+    # 分段的帧数可以不同，拼接只要求 PCM 格式一致。
+    audio_format = (
+        reference_params.nchannels,
+        reference_params.sampwidth,
+        reference_params.framerate,
+    )
+    if any(
+        (params.nchannels, params.sampwidth, params.framerate) != audio_format
+        for params, _ in decoded[1:]
+    ):
         raise InvalidAudioError("LocalAI 分段 WAV 的采样参数不一致。")
     pause_frames = reference_params.framerate * pause_ms // 1000
     silence_value = b"\x80" if reference_params.sampwidth == 1 else b"\x00"

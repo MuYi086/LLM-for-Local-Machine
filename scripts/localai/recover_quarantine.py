@@ -42,26 +42,6 @@ def _sync_marker_directory(marker_path: Path) -> None:
         os.close(descriptor)
 
 
-def _process_group_exists(pgid: int) -> bool:
-    """检查 backend 进程组是否仍存在。"""
-    try:
-        os.killpg(pgid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def _process_command_line(pid: int) -> list[str] | None:
-    """读取进程参数；进程已经退出时返回空值。"""
-    try:
-        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
-    except OSError:
-        return None
-    return [argument.decode(errors="replace") for argument in raw.split(b"\0") if argument]
-
-
 def _recover_localai(marker_path: Path, marker: dict[str, object]) -> int:
     """保留原有 LocalAI backend 恢复流程。"""
     config = load_gateway_config(
@@ -135,6 +115,12 @@ def main() -> int:
                 return 1
             if not isinstance(marker, dict):
                 print("隔离标记格式无效，保留隔离状态。", file=sys.stderr)
+                return 1
+            # 旧版可能把已退役后端追加到其他 provider 的标记中。
+            if "llama_cpp_backends" in marker:
+                print(
+                    "隔离标记包含旧版 llama.cpp 目标，请使用下线前版本核验并恢复。", file=sys.stderr
+                )
                 return 1
             provider = marker.get("provider", "localai")
             if provider == "stable-diffusion.cpp":

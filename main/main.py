@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import uuid
@@ -10,8 +11,9 @@ from pathlib import Path
 from typing import Literal
 
 import uvicorn
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.routing import APIRoute
 from gpu_runtime import cuda_status
 from render_progress import RenderProgressError, RenderProgressRegistry
 from spatial_audio import (
@@ -23,6 +25,7 @@ from spatial_audio import (
 from spatial_schema import MANIFEST_VERSION, SpatialRenderManifest
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from steam_audio_render import SteamAudioRenderError, SteamAudioRenderProcessor
 
@@ -275,7 +278,37 @@ def get_spatial_render_progress(job_id: str):
     return snapshot
 
 
-@app.post("/v1/audio/spatial/render")
+class SpatialRenderRoute(APIRoute):
+    """在 FastAPI 校验表单字段前，使用空间渲染配置解析 multipart。"""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                await request.form(max_part_size=STEAM_AUDIO_RENDER_MAX_MANIFEST_BYTES)
+            except StarletteHTTPException as exc:
+                if exc.status_code == 400 and str(exc.detail).startswith(
+                    "Part exceeded maximum size"
+                ):
+                    return JSONResponse(
+                        status_code=413, content={"detail": "Manifest 超过大小限制。"}
+                    )
+                raise
+            except Exception as exc:
+                raise StarletteHTTPException(
+                    status_code=400, detail="There was an error parsing the body"
+                ) from exc
+            # FastAPI 复用已解析的表单，并在处理结束时关闭上传文件。
+            return await handler(request)
+
+        return handle
+
+
+spatial_render_router = APIRouter(route_class=SpatialRenderRoute)
+
+
+@spatial_render_router.post("/v1/audio/spatial/render")
 async def render_spatial_audio(
     manifest: str = Form(...),
     assets: list[UploadFile] = File(...),
@@ -363,7 +396,7 @@ async def render_spatial_audio(
         for staged in staged_assets.values():
             staged.path.unlink(missing_ok=True)
         return fail_response(exc.status_code, str(exc))
-    except Exception as exc:
+    except (Exception, asyncio.CancelledError) as exc:
         for staged in staged_assets.values():
             staged.path.unlink(missing_ok=True)
         steam_audio_progress.fail(render_job_id, f"暂存上传资产时发生异常: {exc}")
@@ -411,6 +444,9 @@ async def render_spatial_audio(
         },
         background=BackgroundTask(result.cleanup),
     )
+
+
+app.include_router(spatial_render_router)
 
 
 if __name__ == "__main__":

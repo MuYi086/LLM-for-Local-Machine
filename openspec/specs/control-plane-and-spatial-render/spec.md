@@ -59,7 +59,8 @@ SDK 与动态库的 C++17 CPU renderer，MUST NOT 获取 GPU 锁。
 
 Steam Audio 正式 balanced/immersive 路径 MUST 保留对象边界，使用 Manifest v1 和重复 assets
 字段，每个 `asset_filename` MUST 与一个上传文件对应；renderer 逐对象应用 Direct Effect 与双耳
-HRTF，生成 48 kHz 双声道 pre-master，MUST NOT 在浏览器预混。
+HRTF，生成 48 kHz 双声道 pre-master，MUST NOT 在浏览器预混。multipart 中 Manifest 的大小上限
+由 `STEAM_AUDIO_RENDER_MAX_MANIFEST_BYTES` 控制，默认为 8 MiB；超过时 MUST 返回 413。
 
 #### Scenario: 提交多对象场景
 
