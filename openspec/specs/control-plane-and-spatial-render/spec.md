@@ -29,12 +29,23 @@ main/ 控制面 MUST 只负责健康/控制、共享上传检查、CPU 导出和
 #### Scenario: 诊断请求
 
 - **WHEN** 客户端调用控制面诊断接口
-- **THEN** 响应反映服务与配置状态，控制面进程的显存占用为零
+- **THEN** 两个 GET 路由返回相同结构，含 CUDA 可见性、存储容量、导出与渲染配置，不触发推理
+
+### Requirement: 单轨导出与对象渲染区分输入
+
+两个 POST 路由 MUST 接受 `profile`（standard、balanced、immersive，默认 balanced）与
+`output_format`（wav、mp3，默认 wav）。单轨导出使用 multipart 的 `audio`，默认上限 512 MiB。
+对象渲染使用 `manifest` 与重复的 `assets`，默认最多 500 个资产，合计上限 2 GiB。
 
 #### Scenario: 共享 CPU 导出
 
 - **WHEN** 客户端请求 `POST /v1/audio/export`，可传 `profile=standard` 与 `output_format`
-- **THEN** 控制面在 CPU 上完成单一预混音轨的导出编排，不触发模型加载，也不执行对象级空间定位
+- **THEN** CPU 导出 48 kHz 音频，返回 `X-Audio-Sample-Rate`、`X-Audio-Profile` 和 `X-Audio-Format`，不做对象定位
+
+#### Scenario: 上传与对象引用不一致
+
+- **WHEN** 资产文件名重复，或上传与 Manifest 引用的文件名集合不一致
+- **THEN** 返回 422，集合不一致时列出 `missing` 和 `unused`。超过资产数量或总字节上限返回 413
 
 ### Requirement: 阻塞任务不进入事件循环
 
@@ -82,25 +93,24 @@ diffuse、非 none 遮挡和几何反射尚未实现；保留的语义字段 MUS
 
 #### Scenario: 请求未实现的遮挡语义
 
-- **WHEN** 渲染请求包含非 none 遮挡或几何反射字段
-- **THEN** 该请求被拒绝或忽略并明确说明能力未实现，不产生伪造的渲染结果
+- **WHEN** 对象使用 `mode=diffuse` 或 `occlusion` 不是 `none`
+- **THEN** Manifest 校验返回 422，不进入 renderer
 
 ### Requirement: 空间任务进度按 job_id 轮询
 
 渲染请求可携带 `job_id` 用于轮询 `GET /v1/audio/spatial/render/progress/{job_id}`；进度快照 MUST
-只保留在当前控制面进程内存中，成功或失败终态默认保留一小时。job_id MUST 为 8–80 位安全 ASCII
-标识，重复提交或非法 ID MUST 被拒绝；进度 MUST 单调递增且终态不可回退，未知或过期任务 MUST NOT
+只保留在当前控制面进程内存中，成功或失败终态默认保留一小时。job_id MUST 为 符合 `^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$` 的标识，重复提交或非法 ID MUST 被拒绝；进度 MUST 单调递增且终态不可回退，未知或过期任务 MUST NOT
 返回伪造快照。
 
 #### Scenario: 轮询长任务进度
 
 - **WHEN** 客户端以合法 job_id 查询进行中的渲染任务
-- **THEN** 返回当前阶段、进度与消息，终态一小时后淘汰快照
+- **THEN** 返回当前阶段、进度与消息，超过终态保留期或查询未知任务返回 404
 
 #### Scenario: 重复或非法 job_id
 
 - **WHEN** job_id 格式非法或在保留期内已存在
-- **THEN** 任务注册被拒绝，不复用或覆盖既有进度
+- **THEN** 非空非法 ID 返回 422，重复 ID 返回 409。未提供 ID 时由服务生成，成功响应通过 `X-Spatial-Job-ID` 返回
 
 ### Requirement: 空间轨迹合同以文档为准
 

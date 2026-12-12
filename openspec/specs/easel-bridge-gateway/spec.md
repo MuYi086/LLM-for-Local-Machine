@@ -27,22 +27,23 @@ MUST NOT 匿名运行，MUST NOT 把该 Key 转发到上游。
 #### Scenario: 客户端携带 Bearer Key 请求
 
 - **WHEN** 客户端以正确 Bearer Key 访问网关路由
-- **THEN** 请求按白名单转发；转发请求中只含上游模型 API 所需字段，不含网关自身 Key
+- **THEN** 模型列表由网关本地返回，生成请求按白名单转发；转发请求中只含上游模型 API 所需字段，不含网关自身 Key
 
 #### Scenario: 覆盖监听端口
 
 - **WHEN** 部署显式设置合法范围内的 `EASEL_BRIDGE_PORT`
 - **THEN** 网关只在该端口的 127.0.0.1 上监听，仍不绑定外部网卡，鉴权要求不变
+
 ### Requirement: 路由只代理既有模型 API
 
 网关 MUST 只提供 `GET /v1/models`、`POST /v1/images/generations`、`POST /v1/audio/speech`，
-并分别转发给既有 MOSS-Image-SFT（8501）与 VoxCPM2（8313）API；MUST NOT 直接加载模型或绕过共享 GPU 锁。
+其中列表在本地列出两个模型，后两个接口分别转发给既有 MOSS-Image-SFT（8501）与 VoxCPM2（8313）API；MUST NOT 直接加载模型或绕过共享 GPU 锁。
 网关 MUST NOT 提供聊天路由，也 MUST NOT 转发任何本地聊天模型请求。
 
 #### Scenario: 语音合成请求
 
 - **WHEN** 客户端经 `POST /v1/audio/speech` 提交文本
-- **THEN** 网关把请求转发给 VoxCPM2 既有 API 并透传响应，自身不触发模型加载
+- **THEN** 网关将 `input` 和非空 `instructions` 映射为 multipart 的 `text` 和 `instruction`，校验上游 WAV 后按请求返回 WAV 或 MP3（默认）
 
 #### Scenario: 越白名单的模型请求
 
@@ -53,24 +54,31 @@ MUST NOT 匿名运行，MUST NOT 把该 Key 转发到上游。
 
 - **WHEN** 客户端请求 `POST /v1/chat/completions`
 - **THEN** 网关返回 404，不连接任何已下线的聊天服务
+
 ### Requirement: 兼容请求字段有明确边界
 
 OpenAI-compatible 请求 MUST 按既有文档合同处理：图片 `n` 最多 4 且使用 `WIDTHxHEIGHT` 尺寸，每张依次
 生成；语音接受 `voice=alloy` 占位值，仅支持默认 `speed=1`，输出 WAV 或 MP3，MP3 MUST 由本机 FFmpeg
 从 VoxCPM2 的 WAV 响应转换，MUST NOT 写临时音频文件；请求体默认上限 12 MiB，单次上游和整批图片响应默认上限 64 MiB。
-上游超时（`EASEL_BRIDGE_TIMEOUT`，默认 900 秒）、FFmpeg 二进制（`EASEL_BRIDGE_FFMPEG_BIN`）与转码
-超时（`EASEL_BRIDGE_FFMPEG_TIMEOUT`，默认 120 秒）MUST 为正数配置，等待上游或转码超时 MUST 返回
-504；HTTP 重定向 MUST 关闭。越界参数 MUST 在转发前拒绝，MUST NOT 向上游伪造不支持的能力。
+上游超时（`EASEL_BRIDGE_TIMEOUT`，默认 900 秒）与转码超时（`EASEL_BRIDGE_FFMPEG_TIMEOUT`，
+默认 120 秒）MUST 为正数。等待上游超时返回 504，FFmpeg 转码超时返回 503。
+HTTP 重定向 MUST 关闭。越界参数 MUST 在转发前拒绝，MUST NOT 向上游伪造不支持的能力。
 
 #### Scenario: 请求速度调节
 
 - **WHEN** 客户端对 `POST /v1/audio/speech` 提交非默认 `speed`
-- **THEN** 请求按仅支持默认 `speed=1` 的合同处理，不向 VoxCPM2 声称支持速度调节
+- **THEN** 返回 422，不发起上游请求
+
+#### Scenario: 多图请求中途失败
+
+- **WHEN** 顺序调用 MOSS 时某次返回 HTTP 错误，或合并后的 JSON 超过响应上限
+- **THEN** 停止后续调用，前者返回上游错误，后者返回 502，不返回部分成功的图片列表
 
 #### Scenario: 请求 MP3 输出
 
 - **WHEN** 客户端请求 MP3
-- **THEN** 网关用本机 FFmpeg 转换 WAV 响应，不写临时音频文件
+- **THEN** 上游成功响应缺少有效 WAV 时返回 502。否则通过 `EASEL_BRIDGE_FFMPEG_BIN` 指定的程序在内存中转换，转码失败返回 503
+
 ### Requirement: 上游默认绑定 loopback
 
 网关转发的上游地址 MUST 默认指向 loopback（`EASEL_BRIDGE_MOSS_URL`、`EASEL_BRIDGE_VOXCPM_URL`），
@@ -81,6 +89,7 @@ MUST NOT 存在。
 
 - **WHEN** 按默认环境变量启动
 - **THEN** 两个上游 URL 均指向本机回环地址，外部无法直接访问被代理的模型 API
+
 ### Requirement: 配置说明与网关实现同步
 
 网关的配置项、模型填写项与兼容限制 MUST 以 [docs/easel-bridge.md](../../../docs/easel-bridge.md)

@@ -82,13 +82,19 @@ LocalAI v4.11.0 的 backend adapter 未镜像 audio.cpp 新 revision 的 `TurnDe
 - **WHEN** 绕过 manager 手工增删 LocalAI models 目录条目
 - **THEN** 该状态不受受控注册合同保障，需用 manager 重新核对后再运行
 
-### Requirement: 候选 YAML 模板不落绝对路径
+### Requirement: 从候选清单生成相对路径 YAML
 
-候选 YAML 模板 MUST 使用占位符（如 `__QWEN3_VOICEDESIGN_MODEL_PATH__`）表达受控相对 GGUF 引用，
-由 manager 在注册时替换；模板中的 `family`、`task`、`backend`、`device` MUST 与候选清单一致，
+manager MUST 从 `audio-cpp-models.json` 读取 `model_id`、`family`、`task`，直接生成
+`parameters.model` 为 `<model_id>.gguf` 的 YAML，使用 audio-cpp、CUDA 和 device 0。
+仓库中的 VoiceDesign 占位符文件仅作示例，注册不依赖替换该文件。
 MUST NOT 在仓库中提交解析后的机器专用绝对路径或密钥。
 
 #### Scenario: 注册 VoiceDesign 候选
 
 - **WHEN** manager 注册 `llm-local.qwen3-tts.1p7b-voicedesign`
-- **THEN** 占位符被替换为清单声明的受控相对引用，family/task 与清单一致，仓库中不留绝对路径
+- **THEN** 生成的相对引用为 `llm-local.qwen3-tts.1p7b-voicedesign.gguf`，family/task 为 `qwen3_tts/vdes`
+
+#### Scenario: 已有配置冲突
+
+- **WHEN** 候选 YAML 与预期不符且不属于可识别的 VoiceDesign 旧配置
+- **THEN** 在批量注册的预检阶段拒绝覆盖。可识别的旧配置迁移时保留备份

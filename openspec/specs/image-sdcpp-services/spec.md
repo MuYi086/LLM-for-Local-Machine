@@ -2,7 +2,7 @@
 
 ## Purpose
 
-覆盖 stable-diffusion.cpp 两个图片 API（8501/8502）的固定生成参数、上传与临时文件处理、
+覆盖 stable-diffusion.cpp 两个图片 API（8501/8502）的生成参数与默认值、上传与临时文件处理、
 按请求启动的 CLI provider 边界，以及隔离恢复入口。
 
 ## 实现依据
@@ -15,13 +15,28 @@
 - [sdcpp/manifests/models.json](../../../sdcpp/manifests/models.json)
 - [sdcpp/manifests/versions.json](../../../sdcpp/manifests/versions.json)
 - [docs/sdcpp-runtime.md](../../../docs/sdcpp-runtime.md)
+- [MOSS 请求与响应](../../../model-image/MOSS-Image-SFT-Q8_0/service.py)
+- [FLUX 请求与编辑上传](../../../model-image/FLUX-3-Image-Klein-GGUF-Q8/service.py)
+- [CLI 参数校验与构造](../../../inference_gateway/src/inference_gateway/sdcpp/models.py)
 
 ## Requirements
 
-### Requirement: MOSS-Image-SFT 固定生成合同
+### Requirement: 直连图片 API 单图响应
+
+两个文生图接口 MUST 只接受 `n=1`、`response_format=b64_json`，成功时在 JSON 的
+`data[0].b64_json` 返回 PNG 的 Base64 编码。宽高均须为 16 的正整数倍且各不超过 1024，
+`steps` 范围为 1–50，`cfg_scale` 范围为 0–30。
+
+#### Scenario: 请求多图或尺寸越界
+
+- **WHEN** 直连接口收到 `n=2` 或 `size=1032x1024`
+- **THEN** 返回 422。网关的多图调用方式见 [Easel 网关](../easel-bridge-gateway/spec.md)
+
+
+### Requirement: MOSS-Image-SFT 文生图合同
 
 MOSS-Image-SFT API（8501，`POST /v1/openmoss/MOSS-Image-SFT-Q8_0`）MUST 固定使用
-text-to-image、官方 tokenizer、CFG 3 和 16 像素尺寸对齐；请求 MUST 在共享 GPU 锁内生成单张 PNG；
+text-to-image、官方 tokenizer，默认 1024×1024、20 步、CFG 3；请求 MUST 在共享 GPU 锁内生成单张 PNG；
 worker 未确认退出时 MUST 保留 quarantine。
 
 #### Scenario: 正常文生图请求
@@ -47,17 +62,18 @@ multipart 上传，默认上限 64 MiB，按块暂存到 `$RUNTIME_CACHE_DIR/sdc
 
 #### Scenario: 上传超限或格式不受支持
 
-- **WHEN** 编辑上传超过 64 MiB 或不是 PNG/JPEG
-- **THEN** 请求在推理前被拒绝，临时内容被清理
+- **WHEN** 编辑字段 `image` 超过配置上限，或文件签名与声明的 PNG/JPEG 类型不符
+- **THEN** 超限返回 413，格式不符返回 415，清理暂存文件
 
 ### Requirement: 参考图仅由清单配置
 
-仅使用 `--ref-image` 时 MUST 由模型清单明确配置；实现 MUST NOT 默认启用参考图路径。
+FLUX 编辑 MUST 按清单的 `runtime.image_to_image_flag=ref-image` 传入 `--ref-image`。
+通用 provider 对 image-to-image 任务默认使用 `--init-img`，文生图不得带参考图。
 
 #### Scenario: 清单未配置参考图
 
-- **WHEN** 模型清单未声明参考图组件
-- **THEN** 服务不接受需要 `--ref-image` 的请求路径
+- **WHEN** 已支持 image-to-image 的模型未覆盖 `image_to_image_flag`
+- **THEN** 构造 CLI 参数时使用 `--init-img`，不自行切换到 `--ref-image`
 
 ### Requirement: CLI provider 按请求启动且预检完备
 
@@ -70,11 +86,11 @@ inference_gateway.sdcpp MUST 作为按请求启动的 sd.cpp CLI provider 运行
 - **WHEN** start.sh 或 manager 执行预检
 - **THEN** sd.cpp 可执行文件摘要与清单声明的模型组件一致才继续，否则启动失败
 
-#### Scenario: 二进制版本或摘要不匹配
+#### Scenario: 区分状态查询与制品核验
 
-- **WHEN** `sd-cli` 摘要与 `SDCPP_BIN_SHA256` 不符，或版本锁定与 `sdcpp/manifests/versions.json` 不一致
-- **THEN** 预检失败并报告不一致，不用未核验的二进制生成，版本口径以
-  [清单版本锁定](../manifest-version-pinning/spec.md) 为准
+- **WHEN** 执行 `scripts/sdcpp/manager.py status` 或 `validate`
+- **THEN** `status` 展示清单 commit 且 `binary_digest_checked=false`，不证明二进制来源。
+  `validate` 检查配置的 SHA-256 和组件文件，摘要不符即失败，成功也不代表已验证推理
 
 ### Requirement: 隔离恢复统一入口
 

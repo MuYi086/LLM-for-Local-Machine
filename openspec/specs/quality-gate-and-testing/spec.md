@@ -15,7 +15,6 @@
 - [.github/workflows/quality.yml](../../../.github/workflows/quality.yml)
 - [docs/python-engineering.md](../../../docs/python-engineering.md)
 - [docs/model-telemetry.md](../../../docs/model-telemetry.md)
-- [docs/opencode-compaction-budget.md](../../../docs/opencode-compaction-budget.md)
 - [scripts/model_telemetry.py](../../../scripts/model_telemetry.py)
 - [config/model-telemetry.env](../../../config/model-telemetry.env)
 - [llm_local_runtime/src/llm_local_runtime/telemetry.py](../../../llm_local_runtime/src/llm_local_runtime/telemetry.py)
@@ -26,7 +25,7 @@
 ### Requirement: 无模型质量门禁可重复执行
 
 质量门禁 MUST 只依赖无模型检查：`bash -n start.sh`、Steam Audio core 测试、四个 uv 项目
-（main、VoiceDesign、audio_cpp_runtime、qa）的 `uv lock --check`、覆盖全部维护目录的 Ruff
+（main、VoiceDesign、audio_cpp_runtime、qa）的 `uv lock --check`、按脚本 `lint_paths` 执行的 Ruff
 check/format、`scripts/localai/validate_capabilities.py` 能力清单校验、
 `scripts/check_service_inventory.py` 服务口径校验，以及 `uv run --project qa --locked python -m unittest
 discover -s tests -v` 无模型回归。
@@ -52,7 +51,7 @@ CI MUST 在 push 与 PR 时执行 `scripts/quality_gate.sh`，与本地门禁保
 
 ### Requirement: 测试不触碰真实模型
 
-仓库测试 MUST NOT 下载权重、依赖 CUDA、调用外部模型服务或执行真实模型。
+无模型门禁中的测试 MUST NOT 下载权重、依赖 CUDA、调用外部模型服务或执行真实模型。
 
 #### Scenario: 测试环境缺少 GPU
 
@@ -89,7 +88,7 @@ MUST NOT 再读完整 JSON/Markdown；采集与写回细则见
 #### Scenario: 归档性能记录
 
 - **WHEN** 一轮真实模型基准完成
-- **THEN** 归档附件为受字节上限约束的简报，完整遥测保留在 `storage/.cache/runtime/telemetry/` 运行数据目录
+- **THEN** 指定 Markdown 的统计块被更新，标准输出为受字节上限约束的简报，完整遥测保留在 `storage/.cache/runtime/telemetry/` 运行数据目录
 
 ## 未决事项
 

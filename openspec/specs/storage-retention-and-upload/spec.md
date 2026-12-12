@@ -17,13 +17,13 @@
 
 ### Requirement: 上传流式暂存并原子提交
 
-上传 MUST 经过 `llm_local_runtime` 流式暂存、校验、SHA-256 与原子提交；提交结果要么完整可见，
-要么不落盘，不留半成品。
+共享音频上传 MUST 经 `stage_audio_upload` 校验扩展名和声明的内容类型，按块写入临时文件并计算 SHA-256。
+暂存与持久化是两个步骤，临时推理输入 MUST NOT 自动提交到长期存储。
 
 #### Scenario: 提交合法上传
 
-- **WHEN** 客户端上传通过校验的文件
-- **THEN** 内容流式暂存、计算 SHA-256 并原子提交到目标存储，观测者不会看到部分写入状态
+- **WHEN** 调用方显式调用 `commit_plain_upload` 提交已暂存文件
+- **THEN** 按目标路径加跨进程锁，已有目标先移到备份，再用 `os.replace` 发布完整文件，成功后移除备份
 
 #### Scenario: 暂存或校验失败
 
@@ -34,15 +34,15 @@
 
 客户端提供的 `full_path` MUST 视为逻辑标识；服务 MUST NOT 直接按该值读取服务器任意路径。
 
-#### Scenario: 提交引用逻辑路径
+#### Scenario: 客户端只提供路径
 
-- **WHEN** 客户端以 `full_path` 引用既有上传
-- **THEN** 服务按登记的 SHA-256 与暂存记录解析引用，不把该值当作文件系统路径打开
+- **WHEN** 客户端在要求上传音频的接口仅提供 `full_path`
+- **THEN** 该字段不能替代必填文件，当前接口不提供按路径或摘要查找历史上传的能力
 
 #### Scenario: 伪造或越界的路径标识
 
 - **WHEN** `full_path` 指向存储目录之外或格式非法
-- **THEN** 请求被拒绝，不触发对目标路径的读取
+- **THEN** 服务不读取目标路径，也不将该字段解析为本机文件
 
 ### Requirement: 共享包保持依赖边界
 
@@ -78,15 +78,15 @@
 #### Scenario: 启用保留策略
 
 - **WHEN** 部署显式配置保留策略
-- **THEN** 系统先输出清理计划预览，确认后才执行对应清理
+- **THEN** 默认仅预览。运维人员确认后显式使用 `--apply`，脚本按当时的目录内容重新计算计划
 
-#### Scenario: 误配置的清理范围
+#### Scenario: 同时配置时间与容量上限
 
-- **WHEN** 策略试图覆盖用户上传或策略外目录
-- **THEN** 清理不执行并报告风险，不以任何路径折叠方式删除未授权内容
+- **WHEN** 匹配文件总大小超过上限，同时有文件超过保留时长
+- **THEN** 按修改时间从旧到新选择过期文件或剩余总量超限时的文件，不递归扫描子目录
 
 #### Scenario: 预览后执行清理
 
 - **WHEN** 显式设置 `STORAGE_RETENTION_HOURS` 或 `STORAGE_RETENTION_MAX_BYTES`
-- **THEN** 先以 `python main/storage_maintenance.py` 预览计划，确认后才传 `--apply`；脚本只匹配
+- **THEN** 先以 `uv run --project main --locked python main/storage_maintenance.py` 预览计划，确认后才传 `--apply`；脚本只匹配
   音色目录下的 `qwen3-tts-voicedesign-*.wav` 和 `qwen_voicedesign_*.wav`，不触及其他运行数据

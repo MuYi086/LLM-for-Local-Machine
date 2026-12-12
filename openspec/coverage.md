@@ -35,14 +35,14 @@
 | qa/ | quality-gate-and-testing：无模型回归 uv 项目与 Ruff 环境 |
 | tests/ | quality-gate-and-testing：无模型回归；tests/test_dagu_jobs.py、tests/dagu_smoke.py 归 dagu-job-worker，tests/test_model_telemetry.py、test_telemetry_brief.py 归 model-telemetry；tests/audio_cpp/、tests/MOSS-Image-SFT-Q8_0/、tests/FLUX-3-Image-Klein-GGUF-Q8/ 为真实样例入口，tests/model_web_comparison/ 为历史对比入口，都不是无模型回归的一部分 |
 | start.sh | service-lifecycle-and-startup：预检、进程组清理与启动日志同步；服务口径同时受 quality-gate-and-testing 门禁核对 |
-| localai/manifests/、sdcpp/manifests/ | project-overview：服务事实唯一权威；manifest-version-pinning：版本/commit 锁定、指纹核验与 VoiceDesign 候选 YAML 占位符合同；audio.cpp 合同变化须同步 capabilities.json |
+| localai/manifests/、sdcpp/manifests/ | project-overview：服务事实唯一权威；manifest-version-pinning：版本/commit 锁定、指纹核验与 候选 YAML 生成与冲突检查；audio.cpp 合同变化须同步 capabilities.json |
 | config/model-telemetry.env | model-telemetry：性能记录开关与采样间隔配置 |
 | config/（其他） | 运行配置，不视为独立业务能力 |
 | dagu/ | dagu-job-worker：队列并发（gpu-heavy=1、cpu-post=3）与 MOSS、VoxCPM2 DAG 定义 |
-| localai_worker_bridge/（已删除） | P7 阶段 worker bridge 实验残留（仅剩虚拟环境与缓存），已清理；历史结论见 reports/localai/P7-worker-bridge.md |
 | reports/、测试结果/、空间音频讨论/ | 历史记录与调研资料，不据此推断当前接口（project-overview 声明该边界）；测试结果/用于基准归档，不作为能力口径 |
-| model-video/、model-text/training/、model-text/scripts/training/ | 退役或实验性代码：视频模型未接入启动项；LoRA 实验不自动获取服务 GPU 锁 |
-| storage/ | 运行数据目录：保留策略与清理边界见 storage-retention-and-upload；不由代码清理 |
+| model-text/training/、model-text/scripts/training/ | [text-polishing-experiment](specs/text-polishing-experiment/spec.md) 记录样本划分、导入及 LoRA 预测比较，不自动获取服务 GPU 锁 |
+| model-video/ | 退役视频代码，未接入启动项 |
+| storage/ | 运行数据目录：保留策略与清理边界见 storage-retention-and-upload；仅显式启用保留策略并传入 `--apply` 时清理匹配的生成音色 |
 | docs/ | 机制文档按域对应：dev-workflow.md、agent-memory/ 归 engineering-collaboration；model-telemetry.md 归 model-telemetry；dagu.md 归 dagu-job-worker；localai-audiocpp-upgrade.md 归 manifest-version-pinning；其余机制文档归对应服务域；model-audio/README.md、model-image/README.md、model-text/README.md 为各目录说明文档；行为基线仍以 openspec/specs/ 为准 |
 | docs/superpowers/ | 既有 SDD 历史记录，只描述当时状态，不作为当前规格依据 |
 
@@ -53,7 +53,6 @@
 | openspec/、README.md、AGENTS.md、CLAUDE.md、CONSTITUTION.md | 协作规则与规格基线；AGENTS.md 的协作/需求分级/验证纪律归 engineering-collaboration，音乐后处理规则归 music-postprocessing；主规格描述当前工作区，未归档 change 单独跟踪 |
 | task1.md、task3.md、task10.md、audio-cpp分析.md、stable-diffusion-cpp分析.md、stable-diffusion相关模型推理满足本机配置的筛选.md、stable-diffusion.cpp与WanGP视频及MV工作流对比报告.md、LongCat-Video-Avatar-1.5量化搭配WanGP最佳实践.md | 历史需求与调研输入；以实现及对应 change 为准，不自动升级为产品行为 |
 | .agents/、.github/ | AGENTS.md 声明的六个音乐后处理 skill 在 `.agents/skills/` 无定义，归 music-postprocessing 并标注待对齐；其余为 agent 工具集成与 CI，不证明应用已运行 |
-| seed-vc/、configuration/（已删除） | 残留/空目录，已清理 |
 | .env.easel-bridge | 真实网关 Key（至少 32 字节随机值）：不读取内容、不提交、不入规格；仅 `.env.easel-bridge.example` 模板入库并由 easel-bridge-gateway 规格引用 |
 | llm_local_runtime/uv.lock、inference_gateway/pyproject.toml | 前者存在但未纳入 `quality_gate.sh` 的四个项目锁校验，后者无锁文件；作为未决事项记录在 quality-gate-and-testing 规格 |
 | LICENSE、.gitignore、ruff.toml | LICENSE 为法律文件；`.gitignore` 定义收录边界（权重、密钥、缓存、生成产物不入库）；`ruff.toml` 是 quality-gate-and-testing 的格式口径配置 |
@@ -61,10 +60,9 @@
 
 ## 已确认清单与未完成项
 
-- 十九个 HTTP 进程、十五个音频模型服务（十四个 audio.cpp + VoiceDesign）由
+- 十九个 HTTP 进程、十五个音频模型服务（十四个共享 runtime + VoiceDesign，均经 LocalAI/audio.cpp 推理）由
   `scripts/check_service_inventory.py` 对照 `localai/manifests/audio-cpp-models.json` 持续核对。
-- 主规格共 14 份：project-overview 总览 + 13 个能力域（原有九个服务/机制域加 model-telemetry、
-   dagu-job-worker、music-postprocessing、manifest-version-pinning、engineering-collaboration）。
+- 主规格共 15 份，含项目总览和 14 个能力域。完整导航见[项目总览](specs/project-overview/spec.md)。
 - 真实模型验证按任务单独串行执行，通过与否记录在对应 change 的 verification.md；
   归档 change 见 [changes/archive](changes/archive/)。
 - diffuse、非 none 遮挡与几何反射未实现；视频模型未接入；两者都不写入可用能力口径。

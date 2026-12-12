@@ -19,17 +19,18 @@
 ### Requirement: 全部 GPU provider 共用同一把锁
 
 所有 GPU provider MUST 使用同一个 `GPU_LOCK_FILE`，保证跨进程串行执行，避免显存 OOM；纯
-CPU/文件预检 MUST 在获取锁前完成，持锁时间只保留给真正需要 GPU 的阶段。
+CPU/文件预检 MUST 在获取锁前完成，持锁范围包括推理、backend 停止确认与配置的释放延迟。
 
 #### Scenario: 两个服务同时请求 GPU
 
 - **WHEN** 两个 GPU 请求并发到达
-- **THEN** 后到者在队列中等待锁，先到者完成并释放后才开始执行，全程不并行占用 GPU
+- **THEN** 同时只有一个请求持锁，其他请求等待或超时，不承诺按到达次序获得锁
 
 #### Scenario: 纯 CPU 预检
 
 - **WHEN** 请求进入仅涉及文件、清单或配置的预检阶段
 - **THEN** 预检在获取锁之前完成，不占用 GPU 队列等待时间
+
 ### Requirement: 队列等待有界且显式
 
 GPU 队列默认等待 900 秒；部署值 MUST 为正数；超时请求 MUST 返回 503，不得无限排队。
@@ -43,11 +44,22 @@ GPU 队列默认等待 900 秒；部署值 MUST 为正数；超时请求 MUST �
 
 - **WHEN** 队列等待被配置为非正数
 - **THEN** 启动或配置校验失败，拒绝以非法值运行
-### Requirement: 隔离标记阻止一切 GPU 推理
 
-`.quarantine` 标记存在时，任何 GPU provider MUST NOT 推理。LocalAI MUST 确认 backend 已关闭；
-sd.cpp MUST 按进程身份核验；仅使用 `scripts/localai/recover_quarantine.py` 完成确认后移除标记。
+### Requirement: 遗留隔离标记阻止新推理
+
+`.quarantine` 在取得锁时已存在，任何 GPU provider MUST NOT 开始新推理。LocalAI 在持锁后写入本次请求标记，
+即使推理失败也 MUST 尝试关闭 backend。sd.cpp MUST 按进程身份核验。遗留标记仅使用 `scripts/localai/recover_quarantine.py` 完成确认后移除标记。
 llama.cpp provider 的隔离恢复分支 MUST NOT 存在，因为对应 backend 已下线。
+
+#### Scenario: LocalAI 请求正常收尾
+
+- **WHEN** backend 停止已确认且标记内容与请求开始时一致
+- **THEN** 等待配置的释放延迟后移除本次标记，返回结果或重新抛出原推理异常，退出锁上下文
+
+#### Scenario: 收尾时标记被更新
+
+- **WHEN** shutdown 成功但标记内容已经改变
+- **THEN** 保留更新后的标记并抛出 `BackendQuarantinedError`，不得按正常收尾删除
 
 #### Scenario: backend 停止状态不能确认
 
@@ -73,6 +85,7 @@ sdcpp CLI provider 无 HTTP 端口；其隔离与恢复 MUST 按 PID/starttime �
 
 - **WHEN** 图片生成的 worker 进程未确认退出
 - **THEN** 保留 quarantine 标记，按统一恢复流程处理
+
 ### Requirement: 网关配置在启动前拒绝不安全值
 
 `inference_gateway.config` MUST 校验 provider 只取 `native` 或 `localai`，`localai` 必须显式设置
@@ -90,6 +103,7 @@ sdcpp CLI provider 无 HTTP 端口；其隔离与恢复 MUST 按 PID/starttime �
 
 - **WHEN** provider 非 `native`/`localai`，localai 未显式启用，或任一超时非正数
 - **THEN** 启动失败并报告具体变量，不进入部分启动状态
+
 ### Requirement: 网关错误分类保持隔离语义
 
 网关 MUST 使用稳定错误类型区分配置错误、provider 能力不支持、LocalAI 不可用、LocalAI 请求或
@@ -100,6 +114,7 @@ MUST 阻止后续 GPU 推理，并只在恢复流程确认后解除；普通上�
 
 - **WHEN** provider 无法确认 backend 已退出
 - **THEN** 返回隔离类错误并保留 `.quarantine` 标记，后续 GPU 请求被拒绝
+
 ### Requirement: 不取锁的执行保持边界
 
 Steam Audio renderer 是 CPU 实现，MUST NOT 获取 GPU 锁；默认 MUST NOT 并行执行多个 GPU 音频
@@ -113,4 +128,4 @@ Steam Audio renderer 是 CPU 实现，MUST NOT 获取 GPU 锁；默认 MUST NOT 
 #### Scenario: 触发训练脚本
 
 - **WHEN** 维护者运行文本润色 LoRA 实验代码
-- **THEN** 该代码不获取服务 GPU 锁，也不影响在线服务的排队行为
+- **THEN** 该代码不获取服务 GPU 锁，必须单独安排 GPU 以避免与在线服务争用显存

@@ -34,16 +34,22 @@
 
 - **WHEN** 资源采样或磁盘写入失败
 - **THEN** 推理继续执行，失败以告警体现，不以记录缺失为由中断请求
+
 ### Requirement: 每次启动独立目录且不清理历史
 
-每次启动 MUST 创建独立性能目录（默认 `storage/.cache/runtime/telemetry/run-.../`），MUST NOT 清理
-历史记录；单独启动 API 时使用 `MODEL_TELEMETRY_DIR` 或 `telemetry/standalone/`，目录可用
-`MODEL_TELEMETRY_ROOT` 覆盖。原始采样与报告 MUST 视为运行数据，MUST NOT 提交到 Git。
+启用采集时，`start.sh` MUST 为每次启动创建独立性能目录（默认 `storage/.cache/runtime/telemetry/run-.../`），MUST NOT 清理
+历史记录。统一启动的根目录可用 `MODEL_TELEMETRY_ROOT` 覆盖。原始采样与报告 MUST 视为运行数据，MUST NOT 提交到 Git。
 
 #### Scenario: 多次启动
 
-- **WHEN** 服务重启或单独启动某个 API
+- **WHEN** 启用采集并多次运行 `start.sh`
 - **THEN** 各批次使用独立目录，历史采样保留，不混入上一批次数据
+
+#### Scenario: 单独启动 API
+
+- **WHEN** 服务未通过统一脚本启动且启用记录
+- **THEN** 使用 `MODEL_TELEMETRY_DIR`，缺省时共用运行缓存下的 `telemetry/standalone/`，不自动按启动分目录
+
 ### Requirement: 简报出口只含固定指标
 
 收尾简报 MUST 只输出固定白名单指标，MUST NOT 携带请求正文、逐进程完整记录或任意额外字段。
@@ -54,6 +60,7 @@
 
 - **WHEN** 对含大量原始记录的报告执行 `end --brief`
 - **THEN** 简报只含 `test_id`、`test_state`、`window_seconds`、服务固定指标与资源白名单，无原始记录泄漏
+
 ### Requirement: 测试标记区分窗口且暴露未完成请求
 
 `begin`/`end`/`report` MUST 使用测试 ID 区分多轮；`end` MUST 写入结束标记并最多等待 10 秒让最后一次
@@ -69,6 +76,7 @@
 
 - **WHEN** `end` 时请求尚未完成卸载或写盘
 - **THEN** 报告保留 `unfinished` 警告，需用相同目录与 ID 的 `report` 重新汇总
+
 ### Requirement: 结果写回只更新唯一统计块
 
 `--attach-result` MUST 只更新匹配同一测试 ID 的唯一 `MODEL_TELEMETRY_BEGIN`/`MODEL_TELEMETRY_END`
@@ -85,6 +93,7 @@ MUST 由 `tests/test_model_telemetry.py` 与 `tests/test_telemetry_brief.py` 无
 
 - **WHEN** 目标是符号链接、标记缺失/重复或 ID 不匹配
 - **THEN** 写回被拒绝并报错，不强行覆盖任何文件
+
 ### Requirement: 记录最小且写入隔离
 
 采集器 MUST NOT 记录请求正文、环境变量或命令行等敏感字段；进程角色仅用固定标签。
@@ -95,6 +104,7 @@ Ornith 模型文件信息或 MTP 原生日志解析结果。LocalAI、sd.cpp 与
 
 - **WHEN** 采集器读取进程、日志与环境变量
 - **THEN** 不持久化 Ornith 专属角色/配置/模型文件字段，不把命令行或环境变量原文写入记录
+
 ### Requirement: 指标口径不冒充界面实测
 
 `first_content_ms` MUST 按本层首次非空正文事件计算，MUST NOT 冒充 OpenCode 界面 TTFT；原生 decode

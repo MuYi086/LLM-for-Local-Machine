@@ -7,7 +7,8 @@ schema: spec-driven
 context: |
   面向项目所有者的 OpenSpec artifacts 优先使用简体中文。
   代码标识符、路由、API 名称、命令和第三方专有名词保持原文。
-  服务事实（路由、端口、family/task、GGUF 文件名）以 localai/manifests/ 清单为准，
+  音频模型事实以 localai/manifests/ 为准，图片模型以 sdcpp/manifests/ 为准。
+  服务端口和路由须核对 start.sh 与服务入口。
   文档与实现冲突时先核对实现再更新文档。
   无模型质量门禁不能代替真实模型验证；真实 GPU 推理验证单独串行安排。
 

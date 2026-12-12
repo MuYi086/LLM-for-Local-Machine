@@ -1,5 +1,7 @@
 # OpenSpec 规格体系
 
+从[项目总览](specs/project-overview/spec.md)浏览能力域，或按[源码归属矩阵](coverage.md)定位实现。
+
 本目录是仓库的规格驱动开发（spec-driven）基线：主规格描述当前行为，change 跟踪进行中的变更，
 归档 change 记录已收敛的历史变更。协作规则与需求分级见根目录 [AGENTS.md](../AGENTS.md)，
 具体操作见 [开发工作流](../docs/dev-workflow.md)。
@@ -32,16 +34,16 @@
 
 - 主规格只写已确认的行为；行为变化时更新对应 Requirement/Scenario，不新增重复规格。
 - 每个能力域的 `实现依据` 必须指向真实存在的源码或文档路径；引用失效视为规格漂移。
-- 服务数量、路由与端口不在主规格中复述清单数值的地方口径出现冲突时，以
-  `localai/manifests/` 清单为准（project-overview 规格声明了该层级）。
+- 音频服务核对 `localai/manifests/audio-cpp-models.json`，图片参数核对 `sdcpp/manifests/models.json`。
+  固定服务的端口和路由分别核对 `start.sh` 与各服务入口。
 
 ## 校验
 
 - 仓库原生门禁：`bash scripts/quality_gate.sh`（含 `scripts/check_service_inventory.py` 与
   `scripts/localai/validate_capabilities.py`），不依赖 Node.js，是 CI 的唯一门禁。
 - OpenSpec CLI（npm 包 `@fission-ai/openspec`，可用 `npx -y @fission-ai/openspec` 免安装运行）：
-  - `openspec validate --all --strict` 校验主规格与活动 change（2026-11-19 实测 16/16 通过：总览 + 15 个能力域）；
-  - `openspec validate --all --strict --archived` 额外核对归档 change 任务全部完成；
+  - `openspec validate --all --strict` 校验主规格与活动 change；
+  - `openspec validate --all --strict --archived` 单独校验归档 change，任务和验证记录仍需逐项核对；
   - `openspec list --specs` 查看规格清单，`openspec show <名称>` 查看单个规格或 change，
     `openspec doctor` 检查根配置健康。
 - 主规格与 change 的格式遵循 spec-driven schema（`### Requirement:` 必须含 MUST 且至少一个

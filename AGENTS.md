@@ -69,6 +69,16 @@
 - 需求分级、临时契约与验证回写的具体操作见 [开发工作流](docs/dev-workflow.md)。`docs/superpowers/` 与
   `.superpowers/sdd/` 是既有 SDD 历史记录，不据此推断当前接口；新工作统一使用 OpenSpec change。
 
+## Graphify 使用规则
+
+- 跨模块需求分析、架构理解和重构前，优先查询 `Graphify`。
+- 用图谱定位源码，不把图谱当成源码的替代品。
+- 修改前必须阅读相关源码，验证实际调用关系。
+- 小型局部修改无需强制查询图谱。
+- 图谱过期或查询失败时，回退到常规代码检索。
+- 需求规范和验收标准仍以 `OpenSpec` 为准。
+- 每次迭代完成后按需更新图谱。
+
 ## 项目范围和服务
 
 仓库维护十五个音频模型服务、MOSS 与 FLUX.3 Klein 两个图片 API、
@@ -167,7 +177,7 @@ tests/audio_cpp/generate_examples.py；输出放入运行数据目录。
   仅使用 `scripts/localai/recover_quarantine.py` 完成确认后移除标记。
 - 模型 API 健康检查不加载权重。音频上传按块暂存，默认单文件上限 64 MiB；不得整文件 read()、
   直接覆盖 sidecar 或将临时输入长期保存。
-- MOSS-Image-SFT API 固定使用 text-to-image、官方 tokenizer、CFG 3 和 16 像素尺寸对齐；请求在共享 GPU 锁内生成单张 PNG，
+- MOSS-Image-SFT API 固定使用 text-to-image、官方 tokenizer 和 16 像素尺寸对齐，CFG 默认为 3；请求在共享 GPU 锁内生成单张 PNG，
   worker 未确认退出时必须保留 quarantine。
 - FLUX.3 Klein API 使用 1024×1024、16 步、CFG 1.0、Euler 和 CPU offload 默认值；编辑路由接收 PNG/JPEG multipart 上传，
   默认上限 64 MiB，按块暂存到 `$RUNTIME_CACHE_DIR/sdcpp_uploads` 并在请求结束后删除；仅使用 `--ref-image` 时须由模型清单明确配置。
