@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import mimetypes
 import re
 import time
 from collections.abc import Iterable
+from contextlib import closing
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import unquote, urlsplit
 
 from .config import GatewayConfig
 from .errors import LocalAIRequestError, LocalAIUnavailableError
 
+_MAX_ERROR_CHARS = 2_000
 _MAX_JSON_BYTES = 16 * 1024 * 1024
 _MAX_AUDIO_BYTES = 512 * 1024 * 1024
 _STEM_NAME_RE = re.compile(r"^[^/\\\x00-\x1f\x7f]{1,96}$")
@@ -188,45 +192,30 @@ class LocalAIClient:
                 )
             },
             expect_json=False,
-            include_response_headers=True,
+            headers_only=True,
         )
-        if (
-            not isinstance(response, tuple)
-            or len(response) != 3
-            or not isinstance(response[0], bytes)
-            or not isinstance(response[2], dict)
-        ):
+        if not isinstance(response, dict):
             raise LocalAIRequestError("LocalAI source-separation 响应格式无效。")
-
-        stem_header = next(
-            (value for key, value in response[2].items() if key.lower() == "x-audio-stems"),
-            None,
-        )
-        entries = self._parse_audio_stems(stem_header)
+        entries = self._parse_audio_stems(response.get("x-audio-stems"))
         output_dir.mkdir(parents=True, exist_ok=True)
         written: dict[str, Path] = {}
         try:
             for name, request_path in entries:
-                result = self._request(
-                    "GET",
-                    request_path,
-                    timeout=self._config.request_timeout,
-                    response_limit=_MAX_AUDIO_BYTES,
-                    expect_json=False,
-                )
-                if not isinstance(result, tuple) or not isinstance(result[0], bytes):
-                    raise LocalAIRequestError(f"LocalAI stem 响应格式无效：{name}")
-                audio_bytes = result[0]
-                if (
-                    len(audio_bytes) < 12
-                    or audio_bytes[:4] != b"RIFF"
-                    or audio_bytes[8:12] != b"WAVE"
-                ):
-                    raise LocalAIRequestError(f"LocalAI stem 不是有效 WAV：{name}")
                 destination = output_dir / f"{name}.wav"
-                with destination.open("xb") as output:
-                    output.write(audio_bytes)
-                written[name] = destination
+                with destination.open("x+b") as output:
+                    written[name] = destination
+                    self._request(
+                        "GET",
+                        request_path,
+                        timeout=self._config.request_timeout,
+                        response_limit=_MAX_AUDIO_BYTES,
+                        expect_json=False,
+                        output=output,
+                    )
+                    output.seek(0)
+                    header = output.read(12)
+                    if header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+                        raise LocalAIRequestError(f"LocalAI stem 不是有效 WAV：{name}")
         except BaseException:
             for path in written.values():
                 path.unlink(missing_ok=True)
@@ -289,7 +278,7 @@ class LocalAIClient:
         fields: dict[str, str],
         files: dict[str, tuple[str, Path, str]],
         expect_json: bool,
-        include_response_headers: bool = False,
+        headers_only: bool = False,
     ) -> object:
         """以固定 Content-Length 分块发送 multipart，避免复制整段输入音频。"""
         boundary = f"llm-local-{time.time_ns():x}"
@@ -345,7 +334,7 @@ class LocalAIClient:
             timeout=self._config.request_timeout,
             response_limit=_MAX_JSON_BYTES if expect_json else _MAX_AUDIO_BYTES,
             expect_json=expect_json,
-            include_response_headers=include_response_headers,
+            headers_only=headers_only,
         )
 
     def shutdown_model(self) -> None:
@@ -394,7 +383,8 @@ class LocalAIClient:
         headers: dict[str, str] | None = None,
         response_limit: int = _MAX_JSON_BYTES,
         expect_json: bool = True,
-        include_response_headers: bool = False,
+        headers_only: bool = False,
+        output: BinaryIO | None = None,
     ) -> object:
         """执行有界 HTTP 请求并限制 JSON 或音频响应大小。"""
         connection = http.client.HTTPConnection(
@@ -422,46 +412,57 @@ class LocalAIClient:
 
             request_body = bounded_body()
 
-        try:
-            connection.connect()
-            set_remaining_timeout()
-            connection.request(
-                method,
-                request_path,
-                body=request_body,
-                headers=headers or self._headers,
-            )
-            set_remaining_timeout()
-            response = connection.getresponse()
-            response_buffer = bytearray()
-            while len(response_buffer) <= response_limit:
+        with closing(connection):
+            try:
+                connection.connect()
                 set_remaining_timeout()
-                remaining_bytes = response_limit + 1 - len(response_buffer)
-                chunk = response.read1(min(64 * 1024, remaining_bytes))
+                connection.request(
+                    method,
+                    request_path,
+                    body=request_body,
+                    headers=headers or self._headers,
+                )
+                set_remaining_timeout()
+                response = connection.getresponse()
+            except (OSError, http.client.HTTPException) as exc:
+                raise LocalAIUnavailableError("LocalAI 请求失败或超时。") from exc
+
+            success = 200 <= response.status < 300
+            buffer = io.BytesIO()
+            received = 0
+            while True:
+                try:
+                    set_remaining_timeout()
+                    chunk = response.read1(min(64 * 1024, response_limit + 1 - received))
+                except (OSError, http.client.HTTPException) as exc:
+                    raise LocalAIUnavailableError("LocalAI 请求失败或超时。") from exc
                 if not chunk:
                     break
-                response_buffer.extend(chunk)
-            response_body = bytes(response_buffer)
-        except (TimeoutError, OSError, http.client.HTTPException) as exc:
-            raise LocalAIUnavailableError("LocalAI 请求失败或超时。") from exc
-        finally:
-            connection.close()
+                received += len(chunk)
+                if received > response_limit:
+                    raise LocalAIRequestError(
+                        f"LocalAI 响应超过 {response_limit // (1024 * 1024)} MiB 上限。"
+                    )
+                if not success:
+                    # UTF-8 每个字符最多占 4 字节，剩余正文只计入响应大小。
+                    remaining = 4 * _MAX_ERROR_CHARS - buffer.tell()
+                    if remaining > 0:
+                        buffer.write(chunk[:remaining])
+                elif output is not None:
+                    output.write(chunk)
+                elif not headers_only:
+                    buffer.write(chunk)
 
-        if len(response_body) > response_limit:
-            raise LocalAIRequestError(
-                f"LocalAI 响应超过 {response_limit // (1024 * 1024)} MiB 上限。"
-            )
-        if response.status < 200 or response.status >= 300:
-            detail = response_body.decode("utf-8", errors="replace")[:2_000]
+        response_body = buffer.getvalue()
+        if not success:
+            detail = response_body.decode("utf-8", errors="replace")[:_MAX_ERROR_CHARS]
             raise LocalAIRequestError(f"LocalAI HTTP {response.status}: {detail}")
+        if headers_only:
+            return {key.lower(): value for key, value in response.getheaders()}
+        if output is not None:
+            return None
         if not expect_json:
-            response_result = (response_body, response.getheader("Content-Type", ""))
-            if include_response_headers:
-                return (
-                    *response_result,
-                    {key.lower(): value for key, value in response.getheaders()},
-                )
-            return response_result
+            return response_body, response.getheader("Content-Type", "")
         if not response_body:
             return {}
         try:

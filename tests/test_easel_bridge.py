@@ -8,6 +8,7 @@ import json
 import tempfile
 import unittest
 import wave
+from collections.abc import AsyncIterator
 from email import policy
 from unittest.mock import patch
 
@@ -49,6 +50,40 @@ def _multipart_fields(request: httpx.Request) -> dict[str, str]:
         )
         for part in message.iter_parts()
     }
+
+
+class BridgeStreamTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chunked_request_and_response_limits(self) -> None:
+        payload = json.dumps({"model": MOSS_MODEL_ID, "prompt": "cat"}).encode()
+        result = b'{"data":[]}'
+
+        async def chunks(data: bytes) -> AsyncIterator[bytes]:
+            yield data[:-1]
+            yield data[-1:]
+
+        for request_delta, response_delta, status in [(0, 0, 200), (-1, 0, 413), (0, -1, 502)]:
+            with self.subTest(status=status):
+                app = create_app(
+                    api_key=API_KEY,
+                    moss_url=MOSS_URL,
+                    max_request_bytes=len(payload) + request_delta,
+                    max_response_bytes=len(result) + response_delta,
+                    transport=httpx.MockTransport(
+                        lambda _: httpx.Response(200, content=chunks(result))
+                    ),
+                )
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as client:
+                    response = await client.post(
+                        "http://test/v1/images/generations",
+                        headers={
+                            "Authorization": f"Bearer {API_KEY}",
+                            "Content-Type": "application/json",
+                        },
+                        content=chunks(payload),
+                    )
+                self.assertEqual(response.status_code, status)
+                if status == 200:
+                    self.assertEqual(response.content, result)
 
 
 class EaselBridgeTests(unittest.TestCase):
@@ -150,6 +185,31 @@ class EaselBridgeTests(unittest.TestCase):
         self.assertEqual(len(response.json()["data"]), 2)
         self.assertEqual(len(self.requests), 2)
         self.assertTrue(all(json.loads(request.content)["n"] == 1 for request in self.requests))
+
+    def test_batch_preserves_image_order_at_exact_byte_limit(self) -> None:
+        images = [{"b64_json": value} for value in ("YQ==", "Yg==", "Yw==", "ZA==")]
+        expected = json.dumps({"created": 1, "data": images}, separators=(",", ":")).encode()
+        replies = iter(enumerate(images, start=1))
+
+        def upstream(request: httpx.Request) -> httpx.Response:
+            created, image = next(replies)
+            return httpx.Response(200, json={"created": created, "data": [image]})
+
+        with TestClient(
+            create_app(
+                api_key=API_KEY,
+                moss_url=MOSS_URL,
+                transport=httpx.MockTransport(upstream),
+                max_response_bytes=len(expected),
+            )
+        ) as client:
+            response = client.post(
+                "/v1/images/generations",
+                headers=self._headers(),
+                json={"model": MOSS_MODEL_ID, "prompt": "cat", "n": 4},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, expected)
 
     def test_batch_response_limit_stops_before_the_next_image(self) -> None:
         with TestClient(

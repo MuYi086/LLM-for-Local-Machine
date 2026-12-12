@@ -7,10 +7,16 @@ import json
 import tempfile
 import unittest
 import wave
+from collections.abc import Iterator
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from inference_gateway import GatewayConfig, LocalAIClient, LocalAIRequestError
+from inference_gateway import (
+    GatewayConfig,
+    LocalAIClient,
+    LocalAIRequestError,
+    LocalAIUnavailableError,
+)
 
 
 def _gateway_config() -> GatewayConfig:
@@ -133,22 +139,20 @@ class AudioCppLocalAIClientTests(unittest.TestCase):
             requests.append((method, path, kwargs))
             if method == "POST":
                 kwargs["body"] = b"".join(kwargs["body"])
-                return (
-                    wav,
-                    "audio/wav",
-                    {
-                        "X-Audio-Stems": json.dumps(
-                            [
-                                {"name": "vocals", "url": "/generated-audio/run.vocals.wav"},
-                                {
-                                    "name": "instrumental",
-                                    "url": "/generated-audio/run.instrumental.wav",
-                                },
-                            ]
-                        )
-                    },
-                )
-            return wav, "audio/wav"
+                self.assertTrue(kwargs["headers_only"])
+                return {
+                    "x-audio-stems": json.dumps(
+                        [
+                            {"name": "vocals", "url": "/generated-audio/run.vocals.wav"},
+                            {
+                                "name": "instrumental",
+                                "url": "/generated-audio/run.instrumental.wav",
+                            },
+                        ]
+                    )
+                }
+            kwargs["output"].write(wav)
+            return None
 
         self.client._request = Mock(side_effect=capture_request)  # type: ignore[method-assign]
         with tempfile.TemporaryDirectory() as temporary:
@@ -171,15 +175,91 @@ class AudioCppLocalAIClientTests(unittest.TestCase):
                 [item[:2] for item in requests],
             )
 
+    @patch("http.client.HTTPConnection")
+    def test_stem_download_streams_and_rolls_back_on_failure(self, connection: Mock) -> None:
+        header = json.dumps(
+            [{"name": name, "url": f"/generated-audio/{name}.wav"} for name in ("vocals", "music")]
+        )
+        chunk = b"RIFF0000WAVE" + bytes(65536 - 12)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "input.wav"
+            source.write_bytes(chunk)
+            output = root / "stems"
+
+            def interrupted() -> Iterator[bytes]:
+                yield chunk
+                self.assertTrue((output / "music.wav").exists())
+                self.assertEqual((output / "music.wav").stat().st_size, len(chunk))
+                raise TimeoutError
+
+            post, vocals, music = (Mock(status=200) for _ in range(3))
+            post.getheaders.return_value = [("X-Audio-Stems", header)]
+            post.read1.side_effect = [chunk, b""]
+            vocals.read1.side_effect = [chunk[:3], chunk[3:], b""]
+            music.read1.side_effect = interrupted()
+            connection.return_value.getresponse.side_effect = [post, vocals, music]
+            with self.assertRaises(LocalAIUnavailableError):
+                self.client.transform_audio_stems(
+                    model="test", audio_path=source, output_dir=output
+                )
+            self.assertEqual(list(output.iterdir()), [])
+
+    @patch("http.client.HTTPConnection")
+    def test_error_buffers_only_utf8_preview_and_skips_output(self, connection: Mock) -> None:
+        response = connection.return_value.getresponse.return_value
+        response.status = 502
+        preview = "🎵" * 2_000
+        body = preview.encode() + b"x" * 65536
+        response.read1.side_effect = [body[:3], body[3:8192], body[8192:], b""]
+        output = io.BytesIO()
+        buffer = io.BytesIO()
+        with patch("inference_gateway.localai_client.io.BytesIO", return_value=buffer):
+            with self.assertRaises(LocalAIRequestError) as caught:
+                self.client._request("GET", "/test", timeout=1, output=output, expect_json=False)
+        self.assertEqual(str(caught.exception), f"LocalAI HTTP 502: {preview}")
+        self.assertEqual(output.tell(), 0)
+        self.assertEqual(buffer.tell(), len(preview.encode()))
+        self.assertEqual(response.read1.call_count, 4)
+
+    @patch("http.client.HTTPConnection")
+    def test_streamed_response_checks_limit_before_writing(self, connection: Mock) -> None:
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        for headers_only in (True, False):
+            with self.subTest(headers_only=headers_only):
+                response.read1.side_effect = [b"abc", b"d"]
+                output = None if headers_only else io.BytesIO()
+                with self.assertRaisesRegex(LocalAIRequestError, "上限"):
+                    self.client._request(
+                        "GET",
+                        "/test",
+                        timeout=1,
+                        response_limit=3,
+                        headers_only=headers_only,
+                        output=output,
+                        expect_json=False,
+                    )
+                if output is not None:
+                    self.assertEqual(output.getvalue(), b"abc")
+
+    def test_stem_download_preserves_existing_file(self) -> None:
+        self.client._post_multipart = Mock(
+            return_value={
+                "x-audio-stems": '[{"name":"vocals","url":"/generated-audio/vocals.wav"}]'
+            }
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "vocals.wav"
+            source.write_bytes(b"original")
+            with self.assertRaises(FileExistsError):
+                self.client.transform_audio_stems(model="test", audio_path=source, output_dir=root)
+            self.assertEqual(source.read_bytes(), b"original")
+
     def test_transform_audio_stems_rejects_urls_outside_generated_audio(self) -> None:
         wav = b"RIFF" + (b"\x00" * 4) + b"WAVE" + (b"\x00" * 16)
-        request = Mock(
-            return_value=(
-                wav,
-                "audio/wav",
-                {"X-Audio-Stems": '[{"name":"vocals","url":"/v1/models"}]'},
-            )
-        )
+        request = Mock(return_value={"x-audio-stems": '[{"name":"vocals","url":"/v1/models"}]'})
         self.client._request = request  # type: ignore[method-assign]
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "song.wav"

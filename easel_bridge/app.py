@@ -179,17 +179,18 @@ class RequestBodyLimitMiddleware:
                 await response(scope, receive, send)
                 return
 
-        body = bytearray()
+        body = BytesIO()
         while True:
             message = await receive()
             if message["type"] == "http.disconnect":
                 return
             if message["type"] != "http.request":
                 continue
-            body.extend(message.get("body", b""))
-            if len(body) > self.max_bytes:
+            chunk = message.get("body", b"")
+            if body.tell() + len(chunk) > self.max_bytes:
                 await self._too_large(scope, receive, send)
                 return
+            body.write(chunk)
             if not message.get("more_body", False):
                 break
 
@@ -201,7 +202,7 @@ class RequestBodyLimitMiddleware:
                 # 请求体结束不等于连接断开；流式响应需监听真实客户端事件。
                 return await receive()
             delivered = True
-            return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return {"type": "http.request", "body": body.getvalue(), "more_body": False}
 
         await self.app(scope, replay_receive, send)
 
@@ -302,12 +303,12 @@ def _upstream_headers(headers: httpx.Headers) -> dict[str, str]:
 
 async def _read_limited(response: httpx.Response, max_bytes: int) -> bytes:
     """按块读取上游响应，并拒绝超出内存上限的内容。"""
-    content = bytearray()
+    content = BytesIO()
     async for chunk in response.aiter_bytes():
-        if len(content) + len(chunk) > max_bytes:
+        if content.tell() + len(chunk) > max_bytes:
             raise HTTPException(status_code=502, detail="上游响应超过网关大小限制。")
-        content.extend(chunk)
-    return bytes(content)
+        content.write(chunk)
+    return content.getvalue()
 
 
 def _transcode_wav_to_mp3(audio: bytes, *, binary: str, timeout: float) -> bytes:
@@ -458,7 +459,7 @@ def create_app(
         if payload.n == 1:
             return await post_json(settings.moss_url, forwarded)
 
-        parts: list[bytes] = []
+        parts: list[bytes | memoryview] = []
         items_bytes = 0
         created: int | None = None
         for _ in range(payload.n):
@@ -467,13 +468,15 @@ def create_app(
                 return response
             try:
                 result = json.loads(response.body)
+                del response
                 items = result["data"]
                 if not isinstance(items, list) or not items:
                     raise ValueError("上游图片响应缺少 data。")
                 if created is None:
                     created = result.get("created")
-                # 逐批序列化，按实际响应字节计数，避免重复编码已累计的图片。
-                part = JSONResponse(items).body[1:-1]
+                # 只保留编码后的内容，切掉数组括号时不复制 Base64 数据。
+                part = memoryview(JSONResponse(items).body)[1:-1]
+                del items, result
                 envelope = JSONResponse({"created": created, "data": []}).body
                 items_bytes += len(part) + bool(parts)
                 if len(envelope) + items_bytes > settings.max_response_bytes:
